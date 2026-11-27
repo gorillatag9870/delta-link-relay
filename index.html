@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Delta Link</title>
+<style>
+:root{color-scheme:dark;--bg:#10131c;--panel:#1b2130;--line:#343d52;--muted:#aab4c8;--blue:#6ea8fe;--green:#49d49d;--red:#ff7777}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#25314a 0,#10131c 55%);font:16px system-ui,-apple-system,Segoe UI,sans-serif;color:#f4f6fb;display:grid;place-items:center;padding:20px}
+main{width:min(100%,560px);background:rgba(27,33,48,.96);border:1px solid var(--line);border-radius:22px;padding:24px;box-shadow:0 18px 60px #0008}
+h1{margin:0;font-size:30px}p{color:var(--muted);line-height:1.5}.tag{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:6px 11px;color:var(--muted);font-size:13px;margin:12px 0 18px}.dot{width:8px;height:8px;border-radius:50%;background:#78849a}.dot.ok{background:var(--green)}
+label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}input{width:100%;border:1px solid var(--line);background:#101522;color:white;border-radius:11px;padding:13px;font:inherit;min-width:0}button{border:0;border-radius:11px;padding:13px 16px;font:600 15px system-ui;cursor:pointer;background:var(--blue);color:#101522}button.secondary{background:#303b52;color:white}button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;gap:10px;margin-top:12px}.actions button{flex:1}.code{font-size:clamp(32px,9vw,48px);font-weight:800;letter-spacing:8px;text-align:center;padding:10px;color:var(--green);font-variant-numeric:tabular-nums}.timer{font-size:64px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;margin:10px 0}.status{text-align:center;color:var(--muted);min-height:24px}.card{margin-top:18px;padding:16px;border:1px solid var(--line);border-radius:15px;background:#131927}.hidden{display:none!important}.small{font-size:12px;color:var(--muted)}#log{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:var(--muted);max-height:100px;overflow:auto}.notice{color:#ffd38a;font-size:13px;line-height:1.45;margin-top:14px}
+</style></head>
+<body><main>
+<h1>Delta Link</h1><p>Pair two devices using a temporary six-digit code.</p>
+<div class="tag"><span id="dot" class="dot"></span><span id="serviceStatus">Relay not checked</span></div>
+<label for="api">Relay server URL</label><input id="api" type="url" placeholder="https://your-relay.example.com" autocomplete="url">
+<div class="actions"><button id="check" class="secondary">Check relay</button></div>
+<div class="card" id="setup">
+<label>Create a new pairing room</label><button id="create" style="width:100%">Create pairing code</button>
+<label for="joinCode">Or join with a code</label><input id="joinCode" inputmode="numeric" maxlength="6" placeholder="123456">
+<div class="actions"><button id="join" class="secondary">Join room</button></div>
+</div>
+<div class="card hidden" id="session">
+<div class="small" id="roleLabel">PAIRING CODE</div><div class="code" id="roomCode">------</div>
+<div class="actions"><button id="copy" class="secondary">Copy code</button><button id="leave" class="secondary">Leave room</button></div>
+<div class="timer" id="timer">—</div><div class="status" id="sessionStatus">Waiting for the other device…</div>
+</div>
+<div class="notice">The countdown starts on the relay when the second device successfully joins. When it reaches zero, both pages show Connected. This signals readiness; it does not execute arbitrary code on either device.</div>
+<div class="card"><div class="small">ACTIVITY</div><div id="log">Ready.</div></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let code='',token='',role='',poller=null,lastId=0,finished=false;
+function log(s){$('log').textContent=s+'\n'+$('log').textContent}
+function base(){let v=$('api').value.trim().replace(/\/+$/,'');if(!v)v=location.origin;return v}
+async function api(path,data={}){const r=await fetch(base()+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});let j;try{j=await r.json()}catch{throw Error('Relay returned a non-JSON response (HTTP '+r.status+')')}if(!r.ok||j.ok===false)throw Error(j.error||('HTTP '+r.status));return j}
+async function check(){try{const r=await fetch(base()+'/health',{cache:'no-store'});const j=await r.json();if(!r.ok||!j.ok)throw Error('Health check failed');$('dot').className='dot ok';$('serviceStatus').textContent='Relay online';log('Relay health check passed.')}catch(e){$('dot').className='dot';$('serviceStatus').textContent='Relay unavailable';log(e.message)}}
+function showSession(r){$('setup').classList.add('hidden');$('session').classList.remove('hidden');$('roleLabel').textContent=role==='host'?'YOUR PAIRING CODE':'JOINED PAIRING CODE';$('roomCode').textContent=code;$('timer').textContent='Waiting';$('sessionStatus').textContent=role==='host'?'Waiting for another device to join…':'Joined. Countdown starting…';}
+async function create(){try{const r=await api('/api/create',{});code=String(r.code);token=r.token;role='host';lastId=0;finished=false;showSession(r);log('Created room '+code);startPolling()}catch(e){log('Create failed: '+e.message);alert(e.message)}}
+async function join(){const c=$('joinCode').value.replace(/\D/g,'');if(c.length!==6){alert('Enter the six-digit pairing code.');return}try{const r=await api('/api/join',{code:c});code=c;token=r.token;role='guest';lastId=0;finished=false;showSession(r);log('Joined room '+code+'. Server countdown started.');render(r);startPolling()}catch(e){log('Join failed: '+e.message);alert(e.message)}}
+function render(r){if(r.connected||r.status==='connected'){finished=true;$('timer').textContent='✓';$('sessionStatus').textContent='Connected — relay is ready';$('sessionStatus').style.color='var(--green)';if(!window.__deltaReadyLogged){log('Countdown finished. Connection-ready signal received.');window.__deltaReadyLogged=true}return}if(typeof r.countdownSeconds==='number'&&r.status==='countdown'){$('timer').textContent=r.countdownSeconds+'s';$('sessionStatus').textContent='Connecting automatically…';}else{$('timer').textContent='—';$('sessionStatus').textContent='Waiting for the other device to join…'}}
+function startPolling(){clearInterval(poller);const poll=async()=>{try{const r=await api('/api/poll',{code,token,since:lastId});render(r);for(const m of (r.messages||[])){lastId=Math.max(lastId,m.id||0);if(m.type==='connection_ready')log('Relay sent connection-ready event.')}if(finished){clearInterval(poller);poller=null}}catch(e){$('sessionStatus').textContent='Connection check failed: '+e.message;log(e.message)}};poll();poller=setInterval(poll,700)}
+async function leave(){clearInterval(poller);poller=null;if(code&&token){try{await api('/api/close',{code,token})}catch(e){log('Leave: '+e.message)}}code='';token='';role='';finished=false;window.__deltaReadyLogged=false;$('session').classList.add('hidden');$('setup').classList.remove('hidden');$('sessionStatus').style.color='';$('timer').textContent='—';log('Left pairing room.')}
+$('check').onclick=check;$('create').onclick=create;$('join').onclick=join;$('leave').onclick=leave;$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(code);log('Pairing code copied.')}catch{log('Copy unavailable; select the code manually.')}};
+// If hosted on the same origin as the API, the URL can be left blank. For separate static hosting, enter the backend URL.
+check();
+</script></body></html>
